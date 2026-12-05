@@ -57,7 +57,10 @@ Consequences on fajita: no `kgsl-3d0` sysfs, no SurfaceFlinger, `system_server` 
 no Wi-Fi HAL. It looks like an unrelated boot failure. With the bins in place the same DT boots and
 reports `max_freq=780000000`, with OPP pairs resolving at the same `417 uV` corner as 710 MHz.
 
-Peak-clock performance gain is **not** benchmarked — treat 745/780 as working-but-unproven OC.
+Peak-clock performance is **benchmarked (2026-12-04)**: Wild Life gains **+7.9 %** at 780 vs 710 MHz
+(2344 → 2529), while Sling Shot Extreme does not move (graphics 6024 → 6025) because that test is
+bandwidth/CPU-bound on this device. Treat the bins as useful for GPU-bound workloads only; nothing is
+enabled by default. Numbers and rig in `docs/validation.md`.
 What is proven is that the clocks resolve, the GPU probes, and the device runs.
 
 ## Build

@@ -136,3 +136,23 @@ consecutive bad flashes on this device were caused by exactly this, not by the P
   channel changed nothing, which is the tell.
 - Android will not pass traffic on a network that never completed DHCP; a hand-set static IP produces
   0 Mbps, not a slow result.
+
+## Peak-clock benchmark — 780 MHz vs 710 MHz (measured 2026-12-04)
+
+Same phone, kernel carrying both patches, skin-temperature governor pinned to its L0 step (GPU 780 MHz,
+big cluster 2803 MHz), `gpuclk` sampled at **780 MHz with 99 % GPU busy for the whole run**, skin peak
+75.8 °C (reached in the physics phase, which runs last).
+
+| Test | 710 MHz | 780 MHz | Delta |
+|---|---|---|---|
+| Sling Shot Extreme ES 3.1 — graphics | 6024 | 6025 | +0.02 % (noise) |
+| Sling Shot Extreme ES 3.1 — physics | 3603 | 3052 | −15 % (thermal, not clock: physics is last, die ≈ 76 °C) |
+| Sling Shot Extreme ES 3.1 — overall | 5241 | 4953 | −5.5 % (physics-bound) |
+| Wild Life — overall | 2344 | 2529 | **+7.9 %** |
+
+Reading: on this device **Sling Shot Extreme is bandwidth/CPU-bound and gains nothing from the extra GPU
+clock** — the graphics sub-score is a tie, and the overall drop is entirely the physics phase running on a
+hot die. **Wild Life, which is pure GPU, gains 7.9 % for 9.9 % more clock**, i.e. sub-linear, which is what
+you expect when the GPU is sharing memory bandwidth with the CPU cluster. So the 780 MHz bin is worth
+having for genuinely GPU-bound workloads and worthless for Sling Shot Extreme; it changes nothing unless a
+DT asks for it.
