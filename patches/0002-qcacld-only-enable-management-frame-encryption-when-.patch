@@ -1,0 +1,99 @@
+From 43a70687aed91063e4a6e38d228a7f847c7dbf31 Mon Sep 17 00:00:00 2001
+From: BioFighter <dainbramagedbrooks@gmail.com>
+Date: Fri, 4 Dec 2026 19:03:32 -0600
+Subject: [PATCH 2/2] qcacld: only enable management frame encryption when PMF
+ is required
+
+On a WPA2/WPA3 transition network the AP advertises MFPC without MFPR:
+PMF is offered, not mandated. csr_set_mgmt_enc_type() enables management
+frame encryption whenever the profile has MFPEnabled set, without
+checking whether the peer requires protection, so the firmware protects
+management frames that the AP does not expect protected. The AP drops
+them and throughput collapses to 25-50 Mbps on an otherwise healthy
+80 MHz 802.11ac link (LineageOS issue #8865, fajita / akatsuki /
+beryllium).
+
+The existing optional-PMF special case tests the wrong side of the
+capability check: it clears the encryption type only when the peer is
+*not* MFPC capable, which is the case where the setting is meaningless
+anyway, and leaves it set for the MFPC-only peers that actually break.
+Correct that condition too, so it can never re-enable encryption on an
+MFPC-only AP.
+
+In csr_construct_rsn_ie(), advertise MFPC only when PMF is also required,
+so a transition AP sees a peer that makes no protection claim instead of
+one that claims capability and then sends unprotected frames. The
+PMF-required and PMF-absent paths are unchanged.
+
+Measured on OnePlus 6T (WCN3990) against hostapd in WPA2-PSK+SAE with
+ieee80211w=1, DHCP and the payload served from the AP itself, 100 MB per
+run, 5 GHz, link 162-180 Mbps:
+
+  without patch:              31.2 / 29.4 / 28.7 Mbps
+  with patch:                 91.8 / 97.4 / 92.7 Mbps
+  control, WPA2-only no PMF:  88.0 / 85.3 / 88.7 Mbps (without patch)
+                              92.2 / 86.4 / 87.8 Mbps (with patch)
+
+Reproduced on demand: same AP, same phone, same file, same session, only
+the boot image changes.
+
+Links: https://gitlab.com/LineageOS/issues/android/-/work_items/8865
+Signed-off-by: BioFighter <dainbramagedbrooks@gmail.com>
+---
+ .../qcacld-3.0/core/sme/src/csr/csr_api_roam.c | 18 ++++++++++++++----
+ .../qcacld-3.0/core/sme/src/csr/csr_util.c     |  4 +++-
+ 2 files changed, 17 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/staging/qcacld-3.0/core/sme/src/csr/csr_api_roam.c b/drivers/staging/qcacld-3.0/core/sme/src/csr/csr_api_roam.c
+index 37e678f99..1845dc27e 100644
+--- a/drivers/staging/qcacld-3.0/core/sme/src/csr/csr_api_roam.c
++++ b/drivers/staging/qcacld-3.0/core/sme/src/csr/csr_api_roam.c
+@@ -16803,16 +16803,26 @@ static void csr_set_mgmt_enc_type(struct csr_roam_profile *profile,
+ 				  tDot11fBeaconIEs *ies,
+ 				  tSirSmeJoinReq *csr_join_req)
+ {
+-	if (profile->MFPEnabled)
++	/*
++	 * HERMES PMF-OPTIONAL FIX: only enable management frame encryption
++	 * when the peer actually REQUIRES PMF. On MFPC-only (PMF optional)
++	 * transition networks the firmware otherwise encrypts mgmt frames the
++	 * AP does not expect protected, collapsing throughput.
++	 */
++	if (profile->MFPEnabled && profile->MFPRequired)
+ 		csr_join_req->MgmtEncryptionType =
+ 					profile->mgmt_encryption_type;
+ 	else
+ 		csr_join_req->MgmtEncryptionType = eSIR_ED_NONE;
+ 
+-	if (profile->MFPEnabled &&
+-	   !(profile->MFPRequired) &&
+-	   !csr_is_mfpc_capable(&ies->RSN))
++	if (profile->MFPEnabled && !(profile->MFPRequired) &&
++	    csr_is_mfpc_capable(&ies->RSN))
+ 		csr_join_req->MgmtEncryptionType = eSIR_ED_NONE;
++
++	sme_debug("HERMES PMF: mfp_en=%d mfp_req=%d ap_mfpc=%d mgmt_enc=%d",
++		  profile->MFPEnabled, profile->MFPRequired,
++		  csr_is_mfpc_capable(&ies->RSN),
++		  csr_join_req->MgmtEncryptionType);
+ }
+ #else
+ static inline void csr_set_mgmt_enc_type(struct csr_roam_profile *profile,
+diff --git a/drivers/staging/qcacld-3.0/core/sme/src/csr/csr_util.c b/drivers/staging/qcacld-3.0/core/sme/src/csr/csr_util.c
+index 9d8a971b2..3de7c4153 100644
+--- a/drivers/staging/qcacld-3.0/core/sme/src/csr/csr_util.c
++++ b/drivers/staging/qcacld-3.0/core/sme/src/csr/csr_util.c
+@@ -4174,7 +4174,9 @@ uint8_t csr_construct_rsn_ie(tpAniSirGlobal pMac, uint32_t sessionId,
+ 		 * supplicant, if AP and STA both are MFP capable.
+ 		 */
+ #ifdef WLAN_FEATURE_11W
+-		if (RSNCapabilities.MFPCapable && pProfile->MFPCapable) {
++		/* HERMES: advertise MFPC only when the peer requires PMF */
++		if (RSNCapabilities.MFPCapable && pProfile->MFPCapable &&
++		    pProfile->MFPRequired) {
+ 			RSNCapabilities.MFPCapable = pProfile->MFPCapable;
+ 			RSNCapabilities.MFPRequired = pProfile->MFPRequired;
+ 		} else {
+-- 
+2.53.0
+

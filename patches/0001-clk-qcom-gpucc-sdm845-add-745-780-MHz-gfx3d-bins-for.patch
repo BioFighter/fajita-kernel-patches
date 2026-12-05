@@ -1,0 +1,64 @@
+From 8c6c1e3315290eda1b8264dbd4115de028a52bd9 Mon Sep 17 00:00:00 2001
+From: BioFighter <dainbramagedbrooks@gmail.com>
+Date: Fri, 4 Dec 2026 19:03:32 -0600
+Subject: [PATCH 1/2] clk: qcom: gpucc-sdm845: add 745/780 MHz gfx3d bins for
+ sdm845v2
+
+The sdm845-v2 gfx3d clock table stops at 710 MHz, and
+gpu_cc_gfx_sdm845_fixup_sdm845v2() pins rate_max[VDD_GX_HIGH_L1] to the
+same value. A device tree that requests a higher OPP therefore does not
+simply get clamped: the rate request fails with -ERANGE, the error
+propagates through kgsl's OPP setup, and the GPU platform device never
+probes.
+
+On fajita that surfaces as
+
+  kgsl-3d: probe of 5000000.qcom,kgsl-3d0 failed with error -34
+
+with no kgsl sysfs, no SurfaceFlinger, a system_server restart loop and
+no adb, which reads like an unrelated boot failure and is expensive to
+diagnose.
+
+Add the 745 MHz and 780 MHz bins listed by the vendor tables. Both run
+off the same P_CRC_DIV parent and resolve at the same 417 uV corner as
+710 MHz. Raising rate_max is required for the request to be accepted at
+all; neither entry changes anything for a device tree that asks for
+710 MHz or lower, so existing targets are unaffected.
+
+745 MHz is the conservative step; 780 MHz is beyond the vendor's
+validated range and should be treated as an experiment.
+
+Tested on OnePlus 6T (fajita), LineageOS 22.2, with a DT whose
+qcom,gpu-pwrlevels lists both rates: kgsl probes, both OPP pairs resolve,
+max_freq reports 780000000, and the device boots normally.
+
+Signed-off-by: BioFighter <dainbramagedbrooks@gmail.com>
+---
+ drivers/clk/qcom/gpucc-sdm845.c | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/clk/qcom/gpucc-sdm845.c b/drivers/clk/qcom/gpucc-sdm845.c
+index 94e672bf3..b2124ba4d 100644
+--- a/drivers/clk/qcom/gpucc-sdm845.c
++++ b/drivers/clk/qcom/gpucc-sdm845.c
+@@ -282,6 +282,8 @@ static const struct freq_tbl  ftbl_gpu_cc_gx_gfx3d_clk_src_sdm845_v2[] = {
+ 	F(596000000, P_CRC_DIV,  1, 0, 0),
+ 	F(675000000, P_CRC_DIV,  1, 0, 0),
+ 	F(710000000, P_CRC_DIV,  1, 0, 0),
++	F(745000000, P_CRC_DIV,  1, 0, 0),
++	F(780000000, P_CRC_DIV,  1, 0, 0),
+ 	{ }
+ };
+ 
+@@ -639,7 +641,7 @@ static void gpu_cc_gfx_sdm845_fixup_sdm845v2(void)
+ 		596000000;
+ 	gpu_cc_gx_gfx3d_clk_src.clkr.hw.init->rate_max[VDD_GX_HIGH] = 675000000;
+ 	gpu_cc_gx_gfx3d_clk_src.clkr.hw.init->rate_max[VDD_GX_HIGH_L1] =
+-		710000000;
++		780000000;
+ }
+ 
+ static void gpu_cc_gfx_sdm845_fixup_sdm670(void)
+-- 
+2.53.0
+
